@@ -1518,6 +1518,14 @@ async function savePrivateGallery(env, input = {}) {
     updatedAt: now,
   };
 
+  // "link": aberta a quem tiver o link; deixa de pertencer a um cliente.
+  gallery.accessMode = (input.accessMode ?? existing.accessMode) === "link" ? "link" : "client";
+  if (gallery.accessMode === "link") {
+    gallery.clientId = "";
+    delete gallery.clientEmail;
+    gallery.shareToken = !existing.shareToken || input.resetShareToken === true ? randomToken(18) : existing.shareToken;
+  } else delete gallery.shareToken;
+
   if (reopeningSelection) {
     Object.assign(gallery, {
       selectionCompletedAt: null,
@@ -1539,6 +1547,11 @@ async function savePrivateGallery(env, input = {}) {
   }
 
   if (!existing.id) await changeStoredIds(env, privateGalleriesIndexKey(), [{ publicId: id, selected: true }]);
+  // Trocar de modo ou gerar outro link invalida o anterior.
+  if (existing.shareToken && existing.shareToken !== gallery.shareToken) {
+    await deleteSecurityRecord(env, shareLinkKey(existing.shareToken));
+  }
+  if (gallery.shareToken) await writeSecurityRecord(env, shareLinkKey(gallery.shareToken), id);
   return gallery;
 }
 
@@ -1636,6 +1649,7 @@ async function deletePrivateGallery(env, galleryId) {
     // A review the client already sent stays, since it may be published on the site.
     deleteGalleryRecord(env, reviewRequestKey(id)),
     changeStoredIds(env, privateGalleriesIndexKey(), [{ publicId: id, selected: false }]),
+    deleteShareRecords(env, gallery),
     removeFolders(),
   ];
 
@@ -2468,9 +2482,18 @@ async function approveAdminDevice(env, request, tokenHash, approval) {
   });
 }
 
+// Quem tem conta mas não é cliente cadastrado (veio de uma galeria aberta por link)
+// também precisa redefinir senha e ser avisado de bloqueio.
+async function findAccountProfile(env, email, storedUser) {
+  const clients = await listPrivateClients(env);
+  const client = clients.find((item) => normalizeEmail(item.email || "") === normalizeEmail(email));
+  if (client) return client;
+  return storedUser?.passwordHash ? { id: "", email: normalizeEmail(email), name: storedUser.name || "" } : null;
+}
+
 async function notifyClientAccountLocked(env, email) {
-  const [storedUser, clients] = await Promise.all([getClientUser(env, email), listPrivateClients(env)]);
-  const client = clients.find((item) => normalizeEmail(item.email || "") === email);
+  const storedUser = await getClientUser(env, email);
+  const client = await findAccountProfile(env, email, storedUser);
   if (!storedUser?.passwordHash || !client) return null;
   const { token } = await createClientPasswordReset(env, client, "account_lock");
   return sendClientPasswordResetEmail(env, email, client, token, { locked: true });
@@ -2668,6 +2691,163 @@ function clientGalleryInviteUrl(env, token) {
 function clientGalleryUrl(env, slug) {
   const origin = String(env.SITE_URL || "https://marcelconde.com.br").replace(/\/+$/, "");
   return `${origin}/clientes/galeria/?slug=${encodeURIComponent(slug)}`;
+}
+
+// ── GALERIA ABERTA POR LINK ─────────────────────────────────
+// Como "qualquer pessoa com o link": sem cliente vinculado, sem seleção nem
+// cobrança; quem tem o link cria uma conta e baixa as fotos. O link usa um
+// token aleatório (não o slug, que dá para adivinhar). A conta só nasce depois
+// do código enviado por e-mail: sem isso, alguém poderia se cadastrar com o
+// e-mail de um cliente e ver os orçamentos e galerias dele.
+const SIGNUP_CODE_TTL_MS = 30 * 60 * 1000;
+const SIGNUP_CODE_MAX_ATTEMPTS = 5;
+const SIGNUP_COOLDOWN_MS = 60 * 1000;
+const SIGNUP_EMAILS_PER_ADDRESS_PER_HOUR = 5;
+const SIGNUP_EMAILS_PER_IP_PER_HOUR = 30;
+// O Resend gratuito envia 100 e-mails por dia; o resto fica para senhas, orçamentos e pagamentos.
+const SIGNUP_EMAILS_PER_DAY = 60;
+
+const shareLinkKey = (token) => `share_link:${token}`;
+const shareVisitorPrefix = (galleryId) => `share_visitor:${galleryId}:`;
+const signupCodeKey = (emailHash) => `signup_code:${emailHash}`;
+
+function sharedGalleryUrl(env, token) {
+  const origin = String(env.SITE_URL || "https://marcelconde.com.br").replace(/\/+$/, "");
+  return `${origin}/clientes/fotos/?g=${encodeURIComponent(token)}`;
+}
+
+async function getSharedGallery(env, token) {
+  const clean = String(token || "").trim();
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(clean)) return null;
+  const id = await readSecurityRecord(env, shareLinkKey(clean));
+  if (!id) return null;
+  const gallery = await readKvJson(env, privateGalleryKey(id), null);
+  return gallery && gallery.accessMode === "link" && gallery.shareToken === clean ? gallery : null;
+}
+
+// Qualquer conta conferida entra; a prévia do admin entra só para leitura.
+async function requireSharedAccess(request, env, gallery) {
+  const token = getBearerToken(request);
+  if (token.startsWith("preview_")) {
+    const preview = await readKvJson(env, `gallery_preview:${token}`, null);
+    if (!preview || preview.expiresAt <= Date.now() || preview.galleryId !== gallery.id) {
+      return { error: errorJson("Prévia expirada. Abra novamente pelo admin.", 401) };
+    }
+    if (request.method !== "GET") return { error: errorJson("A prévia do administrador é somente leitura.", 403) };
+    return { preview: true, client: { email: preview.email, name: "Administrador" } };
+  }
+  const session = await getCurrentClient(request, env);
+  if (!session) return { error: errorJson("Entre ou crie sua conta para ver as fotos.", 401) };
+  return { client: publicClientUser(session) };
+}
+
+async function shareVisitorKey(galleryId, email) {
+  return `${shareVisitorPrefix(galleryId)}${(await sha256Hex(`visitor:${normalizeEmail(email)}`)).slice(0, 32)}`;
+}
+
+// Quem acessou cada galeria aberta, para o admin ver e para o painel do visitante.
+async function recordShareVisitor(env, request, gallery, user, { downloads = 0 } = {}) {
+  const key = await shareVisitorKey(gallery.id, user.email);
+  const current = await readSecurityRecord(env, key);
+  const now = new Date().toISOString();
+  await writeSecurityRecord(env, key, {
+    email: normalizeEmail(user.email),
+    name: user.name || current?.name || "",
+    firstAt: current?.firstAt || now,
+    lastAt: now,
+    downloads: Number(current?.downloads || 0) + downloads,
+  });
+  if (!current) await appendPrivateGalleryEvent(env, request, gallery.id, "visitante_abriu_galeria", {}, user);
+}
+
+async function listShareVisitors(env, galleryId) {
+  if (!env.GALLERY_DB) return [];
+  const prefix = shareVisitorPrefix(galleryId);
+  const { results = [] } = await env.GALLERY_DB.prepare("SELECT value FROM gallery_records WHERE key >= ? AND key < ?")
+    .bind(prefix, `${prefix.slice(0, -1)};`).all();
+  return results.map((row) => JSON.parse(row.value)).filter(Boolean)
+    .sort((a, b) => String(b.lastAt || "").localeCompare(String(a.lastAt || "")));
+}
+
+async function deleteShareRecords(env, gallery) {
+  if (gallery.shareToken) await deleteSecurityRecord(env, shareLinkKey(gallery.shareToken));
+  if (!env.GALLERY_DB) return;
+  const prefix = shareVisitorPrefix(gallery.id);
+  await env.GALLERY_DB.prepare("DELETE FROM gallery_records WHERE key >= ? AND key < ?")
+    .bind(prefix, `${prefix.slice(0, -1)};`).run();
+}
+
+// Galerias abertas que esta conta já visitou, para aparecerem no painel dela.
+async function listVisitedSharedGalleries(env, email) {
+  if (!env.GALLERY_DB) return [];
+  const { results = [] } = await env.GALLERY_DB.prepare(
+    "SELECT key FROM gallery_records WHERE key >= 'share_visitor:' AND key < 'share_visitor;' AND json_extract(value, '$.email') = ?"
+  ).bind(normalizeEmail(email)).all();
+  const galleries = await Promise.all(results.map((row) => readKvJson(env, privateGalleryKey(row.key.split(":")[1]), null)));
+  return galleries.filter((gallery) => gallery?.accessMode === "link" && gallery.shareToken);
+}
+
+async function bumpSignupCounter(env, key) {
+  await env.GALLERY_DB.prepare(`INSERT INTO gallery_records (key, value) VALUES (?, '1')
+    ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1`).bind(key).run();
+  const row = await env.GALLERY_DB.prepare("SELECT value FROM gallery_records WHERE key = ?").bind(key).first();
+  return Number(row ? JSON.parse(row.value) : 0);
+}
+
+// Limita os e-mails de cadastro por endereço, por rede e no total do dia.
+async function signupEmailAllowed(env, request, emailHash) {
+  const now = new Date();
+  const day = now.toISOString().slice(0, 10);
+  const hour = now.toISOString().slice(0, 13);
+  if (Math.random() < 0.05) {
+    await env.GALLERY_DB.prepare("DELETE FROM gallery_records WHERE key >= 'signup_rate:' AND key < ?")
+      .bind(`signup_rate:${day}`).run();
+  }
+  if (await bumpSignupCounter(env, `signup_rate:${hour}:email:${emailHash}`) > SIGNUP_EMAILS_PER_ADDRESS_PER_HOUR) return false;
+  if (await bumpSignupCounter(env, `signup_rate:${hour}:ip:${await visitorHash(env, request)}`) > SIGNUP_EMAILS_PER_IP_PER_HOUR) return false;
+  return await bumpSignupCounter(env, `signup_rate:${day}:all`) <= SIGNUP_EMAILS_PER_DAY;
+}
+
+function randomSixDigits() {
+  const [value] = crypto.getRandomValues(new Uint32Array(1));
+  return String(value % 1000000).padStart(6, "0");
+}
+
+async function signupCodeHash(env, email, code) {
+  return sha256Hex(`signup:${normalizeEmail(email)}:${code}:${authPepper(env)}`);
+}
+
+async function sendSignupCodeEmail(env, email, name, code, gallery) {
+  return sendResendMessage(env, {
+    to: [email],
+    subject: `${code} é o seu código — ${brandName(env)}`,
+    html: emailLayout(env, {
+      preheader: `Use o código ${code} para ver as fotos.`,
+      eyebrow: "Confirmação de e-mail",
+      title: "Seu código de acesso",
+      intro: `Olá ${emailHtml(firstName(name) || "!")}, use o código abaixo para criar sua conta e ver as fotos de <strong>${emailHtml(gallery.title || "a galeria")}</strong>.`,
+      body: `<p style="margin:0 0 6px;font-size:34px;font-weight:800;letter-spacing:.32em;color:#151515;">${emailHtml(code)}</p>
+        <p style="margin:0;">O código vale por 30 minutos. Se não foi você, pode ignorar este e-mail.</p>`,
+      reason: "Você recebeu este e-mail porque este endereço foi informado para acessar uma galeria de fotos.",
+    }),
+  });
+}
+
+async function sendSignupExistingAccountEmail(env, email, gallery) {
+  return sendResendMessage(env, {
+    to: [email],
+    subject: `Você já tem conta — ${brandName(env)}`,
+    html: emailLayout(env, {
+      preheader: "Entre com sua senha para ver as fotos.",
+      eyebrow: "Área do cliente",
+      title: "Você já tem uma conta",
+      intro: `Para ver as fotos de <strong>${emailHtml(gallery.title || "a galeria")}</strong>, não precisa criar outra conta.`,
+      body: `<p style="margin:0;">Abra o link abaixo, toque em “Já tenho conta” e entre com sua senha. Se não lembrar, use “Esqueci minha senha”.</p>`,
+      ctaLabel: "Abrir as fotos",
+      ctaUrl: sharedGalleryUrl(env, gallery.shareToken),
+      reason: "Você recebeu este e-mail porque este endereço foi informado para acessar uma galeria de fotos.",
+    }),
+  });
 }
 
 // ── AVALIAÇÕES ──────────────────────────────────────────────
@@ -3560,7 +3740,8 @@ function buildDashboard({
   const deliveryDays = [];
   let deliveredYear = 0;
   for (const gallery of galleries) {
-    if (!gallery?.id || isTestClient(gallery.clientId)) continue;
+    // Galerias abertas por link não têm prazo, seleção nem cliente para acompanhar.
+    if (!gallery?.id || gallery.accessMode === "link" || isTestClient(gallery.clientId)) continue;
     const events = Array.isArray(galleryEvents[gallery.id]) ? galleryEvents[gallery.id] : [];
     const client = clientName(gallery.clientId);
     const seenPayments = new Set();
@@ -5127,6 +5308,164 @@ export default {
       }
     }
 
+    // ── GALERIA ABERTA POR LINK ──────────────────────────────────
+
+    if (url.pathname === "/client-auth/register" && request.method === "POST") {
+      const body = await readJson(request);
+      const gallery = await getSharedGallery(env, body.t);
+      if (!gallery) return errorJson("Este link não está mais disponível.", 404);
+      const email = normalizeEmail(body.email || "");
+      const name = cleanDisplayName(body.name || "").slice(0, 80);
+      if (name.length < 2) return errorJson("Informe seu nome.", 400);
+      if (email.length > 254 || !/^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]{2,}$/.test(email)) return errorJson("Informe um e-mail válido.", 400);
+      if (!env.GALLERY_DB || !env.LIKES_KV) return errorJson("Cadastro indisponível no momento.", 503);
+      if (env.TURNSTILE_SECRET_KEY && !await verifyTurnstile(env, request, body.turnstileToken)) {
+        return errorJson("Confirme que você não é um robô para continuar.", 403, { captchaRequired: true });
+      }
+
+      const emailHash = await sha256Hex(`visitor:${email}`);
+      const key = signupCodeKey(emailHash);
+      const pending = await readSecurityRecord(env, key);
+      if (pending && Date.now() - Number(pending.sentAt || 0) < SIGNUP_COOLDOWN_MS) {
+        return errorJson("Acabamos de enviar um e-mail. Aguarde um minuto para pedir outro.", 429);
+      }
+      if (!await signupEmailAllowed(env, request, emailHash)) {
+        return errorJson("Muitos cadastros em pouco tempo. Tente de novo mais tarde.", 429);
+      }
+
+      // A resposta é a mesma para quem já tem conta ou foi bloqueado: não revela cadastros.
+      const done = () => json({ ok: true }, 200, { "Cache-Control": "no-store" });
+      if (await isBlockedByAdmin(env, "client", email)) return done();
+      const existing = await getClientUser(env, email);
+      try {
+        if (hasPermanentClientAccess(existing)) {
+          await writeSecurityRecord(env, key, { sentAt: Date.now(), expiresAt: 0 });
+          await sendSignupExistingAccountEmail(env, email, gallery);
+        } else {
+          const code = randomSixDigits();
+          await writeSecurityRecord(env, key, {
+            codeHash: await signupCodeHash(env, email, code),
+            sentAt: Date.now(),
+            expiresAt: Date.now() + SIGNUP_CODE_TTL_MS,
+            attempts: 0,
+          });
+          await sendSignupCodeEmail(env, email, name, code, gallery);
+        }
+      } catch (err) {
+        console.error("Signup email error:", err);
+        await deleteSecurityRecord(env, key);
+        return errorJson("Não consegui enviar o e-mail agora. Tente de novo em alguns minutos.", 503);
+      }
+      return done();
+    }
+
+    if (url.pathname === "/client-auth/register/confirm" && request.method === "POST") {
+      const body = await readJson(request);
+      const gallery = await getSharedGallery(env, body.t);
+      if (!gallery) return errorJson("Este link não está mais disponível.", 404);
+      const email = normalizeEmail(body.email || "");
+      const name = cleanDisplayName(body.name || "").slice(0, 80);
+      const password = String(body.password || "");
+      const code = String(body.code || "").replace(/\D/g, "");
+      if (!email || name.length < 2) return errorJson("Informe nome e e-mail.", 400);
+      if (password.length < 6) return errorJson("Use uma senha com pelo menos 6 caracteres.", 400);
+      if (code.length !== 6) return errorJson("Digite o código de 6 números.", 400);
+      if (!env.GALLERY_DB || !env.LIKES_KV) return errorJson("Cadastro indisponível no momento.", 503);
+
+      const key = signupCodeKey(await sha256Hex(`visitor:${email}`));
+      // Conta a tentativa antes de conferir, para chutes em paralelo não passarem.
+      await env.GALLERY_DB.prepare("UPDATE gallery_records SET value = json_set(value, '$.attempts', COALESCE(json_extract(value, '$.attempts'), 0) + 1) WHERE key = ?")
+        .bind(key).run();
+      const pending = await readSecurityRecord(env, key);
+      if (!pending?.codeHash || Number(pending.expiresAt || 0) < Date.now()) {
+        return errorJson("Código expirado. Peça um novo.", 400, { restart: true });
+      }
+      if (Number(pending.attempts || 0) > SIGNUP_CODE_MAX_ATTEMPTS) {
+        await deleteSecurityRecord(env, key);
+        return errorJson("Muitas tentativas. Peça um novo código.", 429, { restart: true });
+      }
+      if (pending.codeHash !== await signupCodeHash(env, email, code)) return errorJson("Código incorreto.", 400);
+      if (await isBlockedByAdmin(env, "client", email)) return errorJson("Conta bloqueada pelo administrador.", 423);
+      if (hasPermanentClientAccess(await getClientUser(env, email))) {
+        return errorJson("Este e-mail já tem conta. Use “Já tenho conta”.", 409);
+      }
+
+      await deleteSecurityRecord(env, key);
+      const user = await saveClientPassword(env, email, password, { name });
+      const session = await createClientSession(env, user);
+      await recordShareVisitor(env, request, gallery, user);
+      return json({ ok: true, ...session }, 201, { "Cache-Control": "no-store" });
+    }
+
+    if (url.pathname === "/shared-gallery" && request.method === "GET") {
+      const gallery = await getSharedGallery(env, url.searchParams.get("t"));
+      if (!gallery) return errorJson("Este link não está mais disponível.", 404);
+      const images = await readKvJson(env, privateGalleryImagesKey(gallery.id), []);
+      return json({
+        gallery: {
+          title: gallery.title || "Galeria de fotos",
+          subtitle: gallery.subtitle || "",
+          message: gallery.message || "",
+          coverUrl: gallery.coverUrl || images[0]?.url || "",
+          totalImages: images.length,
+        },
+      }, 200, { "Cache-Control": "no-store" });
+    }
+
+    if (url.pathname === "/shared-gallery/photos" && request.method === "GET") {
+      const gallery = await getSharedGallery(env, url.searchParams.get("t"));
+      if (!gallery) return errorJson("Este link não está mais disponível.", 404);
+      const access = await requireSharedAccess(request, env, gallery);
+      if (access.error) return access.error;
+      const images = sortImagesByFilename(await readKvJson(env, privateGalleryImagesKey(gallery.id), []));
+      if (!access.preview) await recordShareVisitor(env, request, gallery, access.client);
+      return json({
+        user: { name: access.client.name, email: access.client.email },
+        adminPreview: Boolean(access.preview),
+        images: images.map((image) => ({ ...thumbnailImage(image), downloadUrl: cloudinaryAttachmentUrl(image.url) })),
+      }, 200, { "Cache-Control": "no-store" });
+    }
+
+    if (url.pathname === "/shared-gallery/download-event" && request.method === "POST") {
+      const body = await readJson(request);
+      const gallery = await getSharedGallery(env, body.t);
+      if (!gallery) return errorJson("Este link não está mais disponível.", 404);
+      const access = await requireSharedAccess(request, env, gallery);
+      if (access.error) return access.error;
+      if (!access.preview) await recordShareVisitor(env, request, gallery, access.client, { downloads: 1 });
+      return json({ ok: true }, 200, { "Cache-Control": "no-store" });
+    }
+
+    if (url.pathname === "/shared-gallery/download-all" && request.method === "GET") {
+      const gallery = await getSharedGallery(env, url.searchParams.get("t"));
+      if (!gallery) return errorJson("Este link não está mais disponível.", 404);
+      const access = await requireSharedAccess(request, env, gallery);
+      if (access.error) return access.error;
+      const cloudName = env.CLOUDINARY_CLOUD_NAME;
+      const apiKey = env.CLOUDINARY_API_KEY;
+      const apiSecret = env.CLOUDINARY_API_SECRET;
+      if (!cloudName || !apiKey || !apiSecret) return errorJson("Missing Cloudinary env vars", 500);
+      const publicIds = (await readKvJson(env, privateGalleryImagesKey(gallery.id), [])).map((image) => image.public_id).filter(Boolean);
+      if (!publicIds.length) return errorJson("Nenhuma foto para baixar.", 404);
+
+      const archiveName = sanitizeDownloadName(`${gallery.slug || "galeria"}-fotos`);
+      const archive = await generateCloudinaryArchive(cloudName, apiKey, apiSecret, publicIds, archiveName);
+      if (!archive.ok) {
+        console.error("Shared gallery ZIP error:", archive.status, (await archive.text()).slice(0, 300));
+        return errorJson("Não deu para juntar todas num arquivo só. Baixe as fotos uma a uma.", 502);
+      }
+      if (!access.preview) await recordShareVisitor(env, request, gallery, access.client, { downloads: publicIds.length });
+      return new Response(archive.body, {
+        status: 200,
+        headers: {
+          ...corsHeaders(),
+          "Content-Type": archive.headers.get("Content-Type") || "application/zip",
+          "Content-Disposition": `attachment; filename="${archiveName}.zip"`,
+          "Cache-Control": "no-store",
+        },
+      });
+    }
+
     // ── ÁREA PRIVADA: ACESSO DO CLIENTE ──────────────────────────
 
     if (url.pathname === "/client-auth/invite" && request.method === "GET") {
@@ -5241,11 +5580,8 @@ export default {
       if (!email) return errorJson("Informe seu e-mail.", 400);
 
       try {
-        const [storedUser, clients] = await Promise.all([
-          getClientUser(env, email),
-          listPrivateClients(env),
-        ]);
-        const client = clients.find((item) => normalizeEmail(item.email || "") === email);
+        const storedUser = await getClientUser(env, email);
+        const client = await findAccountProfile(env, email, storedUser);
         if (storedUser?.passwordHash && client && !await isBlockedByAdmin(env, "client", email)) {
           const { token } = await createClientPasswordReset(env, client, "client");
           await sendClientPasswordResetEmail(env, email, client, token);
@@ -5276,8 +5612,7 @@ export default {
         return errorJson("Link de redefinição inválido ou expirado.", 400);
       }
       if (await isBlockedByAdmin(env, "client", reset.email)) return errorJson("Conta bloqueada pelo administrador.", 423);
-      const clients = await listPrivateClients(env);
-      const client = clients.find((item) => normalizeEmail(item.email || "") === normalizeEmail(reset.email || ""));
+      const client = await findAccountProfile(env, reset.email, await getClientUser(env, reset.email));
       if (!client) return errorJson("Cadastro do cliente não encontrado.", 404);
       await saveClientPassword(env, client.email, password, {
         name: client.name || client.email,
@@ -5310,8 +5645,7 @@ export default {
       const password = String(body.password || "");
       if (password.length < 6) return errorJson("Use uma senha com pelo menos 6 caracteres.", 400);
 
-      const clients = await listPrivateClients(env);
-      const client = clients.find((item) => normalizeEmail(item.email || "") === normalizeEmail(session.email || ""));
+      const client = await findAccountProfile(env, session.email, await getClientUser(env, session.email));
       if (!client) return errorJson("Cadastro do cliente não encontrado.", 404);
       const user = await saveClientPassword(env, client.email, password, {
         name: client.name || client.email,
@@ -5623,6 +5957,22 @@ export default {
           totalImages: visibleGalleryImages(gallery, images).length,
           totalSelected: selection.length,
           url: clientGalleryUrl(env, gallery.slug),
+          updatedAt: gallery.updatedAt || null,
+        });
+      }
+      for (const gallery of await listVisitedSharedGalleries(env, session.email)) {
+        const images = await readKvJson(env, privateGalleryImagesKey(gallery.id), []);
+        items.push({
+          id: gallery.id,
+          slug: gallery.slug,
+          title: gallery.title,
+          subtitle: gallery.subtitle || "",
+          accessMode: "link",
+          status: "final",
+          coverUrl: gallery.coverUrl || images[0]?.url || null,
+          totalImages: images.length,
+          totalSelected: 0,
+          url: sharedGalleryUrl(env, gallery.shareToken),
           updatedAt: gallery.updatedAt || null,
         });
       }
@@ -6648,7 +6998,8 @@ export default {
       await writeKvJson(env, `gallery_preview:${token}`, {
         galleryId: gallery.id, email: user.email, expiresAt: Date.now() + 3600000,
       }, { expirationTtl: 3600 });
-      return json({ url: `${clientGalleryUrl(env, gallery.slug)}#preview=${encodeURIComponent(token)}` }, 200, { "Cache-Control": "no-store" });
+      const base = gallery.accessMode === "link" ? sharedGalleryUrl(env, gallery.shareToken) : clientGalleryUrl(env, gallery.slug);
+      return json({ url: `${base}#preview=${encodeURIComponent(token)}` }, 200, { "Cache-Control": "no-store" });
     }
 
     if (url.pathname === "/private/galleries" && request.method === "GET") {
@@ -6686,6 +7037,9 @@ export default {
       const payment = await getCurrentGalleryPayment(env, gallery.id);
       return json({ gallery, images, selection, events: events.slice(0, 120),
         payment: payment && ["creating", "pending"].includes(payment.status) ? publicPayment(payment) : null,
+        ...(gallery.accessMode === "link"
+          ? { shareUrl: sharedGalleryUrl(env, gallery.shareToken), visitors: await listShareVisitors(env, gallery.id) }
+          : {}),
       }, 200, { "Cache-Control": "no-store" });
     }
 
@@ -6758,6 +7112,9 @@ export default {
         });
       }
 
+      if (gallery.accessMode === "link") {
+        return errorJson("Galeria aberta por link não envia e-mail: copie o link e compartilhe.", 400);
+      }
       const client = gallery.clientId ? await readKvJson(env, privateClientKey(gallery.clientId), null) : null;
       if (!client?.email) {
         return errorJson("Vincule um cliente com e-mail antes de publicar a galeria.", 400);

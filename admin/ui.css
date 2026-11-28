@@ -1608,3 +1608,38 @@ body {
   :root .app *,
   :root .app-nav-panel { transition: none !important; }
 }
+
+/* Galeria aberta por link: painel de compartilhamento e lista de acessos. */
+:root .app .gallery-detail-layout [hidden] { display: none !important; }
+
+:root .app .share-panel {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  background: var(--gold-soft);
+}
+
+:root .app .share-panel strong { display: block; color: var(--ink); font-size: 0.92rem; }
+:root .app .share-panel span { color: var(--muted); font-size: 0.82rem; }
+:root .app .share-panel input { width: 100%; margin: 0; font-size: 0.84rem; }
+:root .app .share-panel-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+:root .app .is-link-gallery #photoFilters { display: none; }
+
+:root .app .visitor-list { display: grid; gap: 0; }
+
+:root .app .visitor-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+:root .app .visitor-row strong { display: block; color: var(--ink); font-size: 0.9rem; }
+:root .app .visitor-row small { color: var(--muted); font-size: 0.8rem; overflow-wrap: anywhere; }
+:root .app .visitor-row > span:last-child { flex-shrink: 0; text-align: right; }
+

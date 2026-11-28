@@ -1160,3 +1160,104 @@ test('the business dashboard sums real money, ranks next actions and leaves test
   assert.ok(!again.actions.some((action) => action.kind === 'review'));
   assert.equal((await a.request('/private/dashboard', undefined, 'client-token')).status, 401);
 });
+
+test('a link gallery needs a verified account; nobody can register on someone else\'s e-mail without the code', async () => {
+  const a = app();
+  a.env.RESEND_API_KEY = 'resend-test';
+  const emails = [];
+  a.context.fetch = async (url, options = {}) => {
+    assert.equal(url, 'https://api.resend.com/emails');
+    emails.push(JSON.parse(options.body));
+    return new Response(JSON.stringify({ id: 'email_' + emails.length }));
+  };
+  const call = async (path, body, token) => {
+    const res = await a.request(path, body, token);
+    return { status: res.status, data: await res.json().catch(() => ({})) };
+  };
+  a.seed('private_quotes_index', []);
+
+  // The admin turns a gallery into "anyone with the link": no client, random token.
+  const saved = await call('/private/galleries', { id: 'g', accessMode: 'link', title: 'Workshop de café' });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.data.gallery.clientId, '');
+  const t = saved.data.gallery.shareToken;
+  assert.match(t, /^[A-Za-z0-9_-]{16,}$/);
+  assert.equal((await call('/private/gallery/publish', { galleryId: 'g' })).status, 400);
+  // The former client no longer reaches it by the private page.
+  assert.equal((await call('/client-gallery?slug=race', undefined, 'client-token')).status, 403);
+
+  const info = await call('/shared-gallery?t=' + t, undefined, 'nobody');
+  assert.equal(info.status, 200);
+  assert.deepEqual([info.data.gallery.title, info.data.gallery.totalImages], ['Workshop de café', 3]);
+  assert.equal(JSON.stringify(info.data).includes('client@'), false);
+  assert.equal((await call('/shared-gallery?t=wrong_token_wrong_token', undefined, 'nobody')).status, 404);
+  assert.equal((await call('/shared-gallery/photos?t=' + t, undefined, 'nobody')).status, 401);
+
+  // Registration only with a valid link, and the account exists only after the e-mailed code.
+  assert.equal((await call('/client-auth/register', { t: 'wrong_token_wrong_token', name: 'Ana', email: 'ana@example.test' })).status, 404);
+  assert.equal((await call('/client-auth/register', { t, name: 'Ana', email: 'not-an-email' })).status, 400);
+  assert.equal((await call('/client-auth/register', { t, name: 'Ana Lima', email: 'ana@example.test' })).status, 200);
+  assert.equal((await call('/client-auth/register', { t, name: 'Ana Lima', email: 'ana@example.test' })).status, 429);
+  assert.equal(emails.length, 1);
+  assert.deepEqual(emails[0].to, ['ana@example.test']);
+  const code = emails[0].subject.match(/^\d{6}/)[0];
+  assert.equal((await call('/client-auth/login', { email: 'ana@example.test', password: 'segredo1' })).status, 401);
+  const wrong = code === '000000' ? '111111' : '000000';
+  assert.equal((await call('/client-auth/register/confirm', { t, name: 'Ana Lima', email: 'ana@example.test', password: 'segredo1', code: wrong })).status, 400);
+  const confirmed = await call('/client-auth/register/confirm', { t, name: 'Ana Lima', email: 'ana@example.test', password: 'segredo1', code });
+  assert.equal(confirmed.status, 201);
+  const session = confirmed.data.token;
+  assert.equal((await call('/client-auth/register/confirm', { t, name: 'Ana Lima', email: 'ana@example.test', password: 'outra123', code })).status, 400);
+
+  const photos = await call('/shared-gallery/photos?t=' + t, undefined, session);
+  assert.equal(photos.status, 200);
+  assert.equal(photos.data.images.length, 3);
+  assert.ok(photos.data.images.every((image) => image.downloadUrl));
+  assert.equal((await call('/shared-gallery/download-event', { t, publicId: 'a' }, session)).status, 200);
+  // The visitor sees the gallery on their dashboard, but none of the client's private things.
+  const mine = await call('/client-galleries', undefined, session);
+  assert.deepEqual(mine.data.galleries.map((item) => [item.id, item.accessMode]), [['g', 'link']]);
+  assert.equal((await call('/client-gallery?slug=race', undefined, session)).status, 403);
+
+  const detail = await call('/private/gallery?id=g');
+  assert.equal(detail.data.shareUrl, 'https://marcelconde.com.br/clientes/fotos/?g=' + t);
+  assert.deepEqual(detail.data.visitors.map((v) => [v.email, v.name, v.downloads]), [['ana@example.test', 'Ana Lima', 1]]);
+  const dashboard = await call('/private/dashboard');
+  assert.equal(dashboard.data.dashboard.galleries.items.length, 0);
+
+  // Someone else using the e-mail of an existing account only triggers a notice; no code, no change.
+  await a.env.GALLERY_DB.prepare("DELETE FROM gallery_records WHERE key >= 'signup_code:' AND key < 'signup_code;'").run();
+  assert.equal((await call('/client-auth/register', { t, name: 'Intruso', email: 'ana@example.test' })).status, 200);
+  assert.match(emails.at(-1).subject, /^Você já tem conta/);
+
+  // A visitor without a client record can still reset the password.
+  assert.equal((await call('/client-auth/forgot', { email: 'ana@example.test' })).status, 200);
+  assert.match(emails.at(-1).html, /redefinir=/);
+  const reset = emails.at(-1).html.match(/redefinir=([A-Za-z0-9_%-]+)/)[1];
+  assert.equal((await call('/client-auth/reset', { token: decodeURIComponent(reset), password: 'novasenha1' })).status, 200);
+  assert.equal((await call('/client-auth/login', { email: 'ana@example.test', password: 'novasenha1' })).status, 200);
+
+  // A new link or going back to one client kills the old link.
+  const renewed = await call('/private/galleries', { id: 'g', resetShareToken: true });
+  assert.notEqual(renewed.data.gallery.shareToken, t);
+  assert.equal((await call('/shared-gallery?t=' + t, undefined, 'nobody')).status, 404);
+  const closed = await call('/private/galleries', { id: 'g', accessMode: 'client', clientId: 'c' });
+  assert.equal(closed.data.gallery.shareToken, undefined);
+  assert.equal((await call('/shared-gallery?t=' + renewed.data.gallery.shareToken, undefined, 'nobody')).status, 404);
+});
+
+test('sign-up codes stop after five wrong guesses', async () => {
+  const a = app();
+  a.env.RESEND_API_KEY = 'resend-test';
+  const emails = [];
+  a.context.fetch = async (url, options = {}) => { emails.push(JSON.parse(options.body)); return new Response('{"id":"x"}'); };
+  const gallery = await a.savePrivateGallery(a.env, { id: 'g', accessMode: 'link' });
+  const t = gallery.shareToken;
+  await a.request('/client-auth/register', { t, name: 'Bia', email: 'bia@example.test' });
+  const code = emails[0].subject.match(/^\d{6}/)[0];
+  const wrong = code === '000000' ? '111111' : '000000';
+  const confirm = (value) => a.request('/client-auth/register/confirm', { t, name: 'Bia', email: 'bia@example.test', password: 'segredo1', code: value });
+  for (let i = 0; i < 5; i += 1) assert.equal((await confirm(wrong)).status, 400);
+  assert.equal((await confirm(code)).status, 429);
+  assert.equal((await confirm(code)).status, 400);
+});

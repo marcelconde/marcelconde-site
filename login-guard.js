@@ -5,6 +5,7 @@
   const SITE_KEY = "0x4AAAAAAFOZWerlzFPtCXej";
   let script = null;
   let widgetId = null;
+  let renderedIn = null;
   let box = null;
   let token = "";
 
@@ -32,10 +33,16 @@
     container.hidden = false;
     token = "";
     await loadScript();
+    // A page with two forms moves the challenge to the one that asks for it.
+    if (widgetId !== null && renderedIn !== container) {
+      window.turnstile.remove(widgetId);
+      widgetId = null;
+    }
     if (widgetId !== null) {
       window.turnstile.reset(widgetId);
       return;
     }
+    renderedIn = container;
     widgetId = window.turnstile.render(container, {
       sitekey: SITE_KEY,
       language: "pt-BR",

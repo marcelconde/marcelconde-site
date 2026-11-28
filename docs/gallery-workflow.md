@@ -13,6 +13,17 @@
 - Exclusões em lote usam a Admin API do Cloudinary (até 100 por chamada). Apagar uma foto por pedido estoura o limite de 50 subrequests do Worker no plano gratuito.
 - Ver como cliente cria uma credencial temporária de uma hora, restrita a uma galeria e somente leitura. Mostra favoritos reais, inclusive os não confirmados; alterações ainda offline no aparelho do cliente só aparecem após sincronização. O token fica no fragmento do link e é removido do endereço ao abrir. Não permite confirmar nem criar pagamentos.
 
+## Galeria aberta por link
+
+Para fotos de cortesia, como o "qualquer pessoa com o link" do Google Drive. No admin, marque "Aberta" ao criar a galeria ou troque "Quem pode acessar" em Dados. A galeria deixa de ter cliente, seleção, preços e marca d'água e não envia e-mail de publicação: o admin copia o link `/clientes/fotos/?g=<token>` (token aleatório, nunca o slug).
+
+- Quem abre o link vê capa, título, mensagem e a quantidade; as fotos exigem uma conta.
+- Cadastro: nome, e-mail e senha, confirmados por um código de 6 dígitos enviado ao e-mail (30 minutos, 5 tentativas). Sem essa confirmação alguém poderia criar conta com o e-mail de um cliente e ver seus orçamentos. Quem já tem conta recebe um aviso para entrar; a resposta do site é a mesma nos dois casos.
+- Limites de e-mails de cadastro: 1 por minuto e 5 por hora por endereço, 30 por hora por rede e 60 por dia no total (o Resend gratuito envia 100 por dia), além do Turnstile.
+- O admin vê em "Acessos" quem entrou e quantas fotos baixou. "Gerar novo link" ou voltar para "um cliente específico" desativa o link antigo.
+- A conta criada é uma conta normal da Área do Cliente: a galeria aparece no painel dela, e "Esqueci minha senha" funciona mesmo sem cadastro de cliente.
+- "Baixar todas" usa o ZIP do Cloudinary; se o pacote passar do limite do plano, a página orienta a baixar uma a uma.
+
 ## Armazenamento
 
 O binding `GALLERY_DB` usa Cloudflare D1, tabela `gallery_records`, criada por `migrations/0001_gallery_records.sql`. Dados de galerias, clientes, índices associados e auditoria administrativa usam D1. Contas de acesso, sessões, orçamentos, conteúdo público e associações de IDs dos provedores de pagamento continuam em KV. A trava de criação e conciliação de cobranças Asaas usa D1.

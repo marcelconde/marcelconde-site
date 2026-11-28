@@ -19,7 +19,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/admin/admin.css?v=20260716-02">
   <link rel="stylesheet" href="/admin/private-admin.css?v=20261004-01">
-  <link rel="stylesheet" href="/admin/ui.css?v=20261120-03">
+  <link rel="stylesheet" href="/admin/ui.css?v=20261128-01">
 </head>
 <body class="gallery-detail-page">
   <div class="admin-shell app" id="adminShell">
@@ -90,6 +90,10 @@
               <strong>Seleção</strong>
               <span>Log do cliente</span>
             </button>
+            <button class="detail-nav-item" type="button" data-detail-section="section-visitors" id="visitorsNav" hidden>
+              <strong>Acessos</strong>
+              <span>Quem entrou pelo link</span>
+            </button>
             <button class="detail-nav-item" type="button" data-detail-section="section-history">
               <strong>Histórico</strong>
               <span>Atividades técnicas</span>
@@ -109,6 +113,18 @@
                 <button class="btn btn-ghost" id="refreshBtn" type="button">Atualizar</button>
               </div>
               <div class="private-copy" id="shareLink">Carregando link da galeria...</div>
+              <div class="share-panel" id="sharePanel" hidden>
+                <div>
+                  <strong>Qualquer pessoa com este link</strong>
+                  <span>cria uma conta (o e-mail é confirmado por código) e baixa as fotos.</span>
+                </div>
+                <input id="shareUrlInput" type="text" readonly aria-label="Link de compartilhamento">
+                <div class="share-panel-actions">
+                  <button class="btn btn-primary btn-small" id="copyShareBtn" type="button">Copiar link</button>
+                  <a class="btn btn-secondary btn-small" id="whatsappShareBtn" href="#" target="_blank" rel="noopener">Enviar no WhatsApp</a>
+                  <button class="btn btn-ghost btn-small" id="resetShareBtn" type="button">Gerar novo link</button>
+                </div>
+              </div>
               <div class="gallery-photo-filters" id="photoFilters" role="group" aria-label="Filtrar fotos" hidden>
                 <button class="btn btn-ghost btn-small" id="showAllPhotosBtn" type="button" aria-pressed="true">Todas</button>
                 <button class="btn btn-ghost btn-small" id="showClientSelectedPhotosBtn" type="button" aria-pressed="false">Selecionadas pelo cliente</button>
@@ -169,11 +185,18 @@
                 </div>
               </div>
               <div class="form-grid detail-form-grid">
-                <label>
+                <label class="full">
+                  Quem pode acessar
+                  <select id="galleryAccess">
+                    <option value="client">Um cliente específico (seleção, preços e entrega)</option>
+                    <option value="link">Qualquer pessoa com o link (fotos liberadas para baixar)</option>
+                  </select>
+                </label>
+                <label id="galleryClientField">
                   Cliente
                   <select id="galleryClient"></select>
                 </label>
-                <label>
+                <label id="galleryStatusField">
                   Status
                   <select id="galleryStatus">
                     <option value="selection">Seleção</option>
@@ -349,6 +372,18 @@
             </details>
           </section>
 
+          <section class="detail-section" id="section-visitors" hidden>
+            <div class="detail-section-head">
+              <div>
+                <span class="eyebrow">Acessos</span>
+                <h2>Quem entrou pelo link</h2>
+              </div>
+              <button class="btn btn-ghost btn-small" id="copyVisitorsBtn" type="button">Copiar e-mails</button>
+            </div>
+            <p class="upload-note" id="visitorsSummary"></p>
+            <div class="visitor-list" id="visitorList"></div>
+          </section>
+
           <section class="detail-section" id="section-history" hidden>
             <div class="detail-section-head">
               <div>
@@ -366,6 +401,6 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="/theme.js?v=20260915-03"></script>
-  <script src="/admin/galerias/galerias.js?v=20261116-02"></script>
+  <script src="/admin/galerias/galerias.js?v=20261128-01"></script>
 </body>
 </html>

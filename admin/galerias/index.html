@@ -19,7 +19,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/admin/admin.css?v=20260716-02">
   <link rel="stylesheet" href="/admin/private-admin.css?v=20260716-02">
-  <link rel="stylesheet" href="/admin/ui.css?v=20261120-03">
+  <link rel="stylesheet" href="/admin/ui.css?v=20261128-01">
 </head>
 <body class="gallery-index-page">
   <div class="admin-shell app" id="adminShell">
@@ -51,6 +51,10 @@
           <input id="quickTitle" type="text" placeholder="Ex: Beatriz Formatura">
           <button class="btn btn-primary" id="quickCreateBtn" type="button">Criar galeria</button>
         </div>
+        <label class="check-field">
+          <input id="quickShared" type="checkbox">
+          <span>Aberta: qualquer pessoa com o link pode ver e baixar</span>
+        </label>
         <label class="gallery-search-field" for="gallerySearch">
           Buscar galeria
           <span>Digite nome, cliente, slug ou ID da galeria.</span>
@@ -65,6 +69,6 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="/theme.js?v=20260915-03"></script>
-  <script src="/admin/galerias/lista.js?v=20261116-01"></script>
+  <script src="/admin/galerias/lista.js?v=20261128-01"></script>
 </body>
 </html>

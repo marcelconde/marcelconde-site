@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Fotos para você | Marcel Conde Fotografia</title>
+  <meta name="description" content="Suas fotos, por Marcel Conde, fotógrafo em Recife e Olinda.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Fotos para você | Marcel Conde Fotografia">
+  <meta property="og:description" content="Abra para ver e baixar as fotos.">
+  <meta property="og:image" content="https://marcelconde.com.br/images/og-image.jpg">
+  <link rel="icon" href="/images/favicon.png">
+  <link rel="manifest" href="/clientes/manifest.webmanifest">
+  <meta name="theme-color" content="#0d0e0f">
+  <meta name="apple-mobile-web-app-title" content="Marcel Conde">
+  <link rel="apple-touch-icon" href="/images/app-icon-180.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/clientes/auth.css?v=20261005-01">
+  <link rel="stylesheet" href="/clientes/fotos/fotos.css?v=20261128-01">
+</head>
+<body class="shared-page">
+  <main class="shared-shell">
+    <header class="shared-top">
+      <a class="brand" href="/">
+        <span>MC</span>
+        <strong>Marcel Conde</strong>
+      </a>
+      <button class="shared-logout" id="logoutBtn" type="button" hidden>Sair</button>
+    </header>
+
+    <section class="shared-hero">
+      <div class="shared-cover" id="cover" hidden></div>
+      <div class="shared-hero-text">
+        <span class="eyebrow" id="countLabel">Galeria de fotos</span>
+        <h1 id="title">Carregando…</h1>
+        <p id="subtitle" hidden></p>
+        <p class="shared-message" id="message" hidden></p>
+      </div>
+    </section>
+
+    <section class="shared-gate panel" id="gate" hidden aria-labelledby="gateTitle">
+      <h2 id="gateTitle">Entre para ver e baixar as fotos</h2>
+      <div class="shared-tabs" role="tablist">
+        <button type="button" role="tab" id="tabRegister" aria-selected="true">Criar conta</button>
+        <button type="button" role="tab" id="tabLogin" aria-selected="false">Já tenho conta</button>
+      </div>
+
+      <form class="form" id="registerForm">
+        <label>Seu nome
+          <input id="regName" type="text" autocomplete="name" maxlength="80" required>
+        </label>
+        <label>E-mail
+          <input id="regEmail" type="email" autocomplete="email" maxlength="254" required>
+        </label>
+        <label>Crie uma senha
+          <input id="regPassword" type="password" autocomplete="new-password" minlength="6" required placeholder="Pelo menos 6 caracteres">
+        </label>
+        <div class="login-captcha" id="registerCaptcha" hidden></div>
+        <button class="btn btn-primary" id="registerBtn" type="submit">Receber código por e-mail</button>
+        <p class="shared-note">Enviamos um código para confirmar que o e-mail é seu. Ele é usado só para o seu acesso.</p>
+      </form>
+
+      <form class="form" id="codeForm" hidden>
+        <p class="shared-note" id="codeHint"></p>
+        <label>Código de 6 números
+          <input id="regCode" class="shared-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*" required>
+        </label>
+        <button class="btn btn-primary" id="codeBtn" type="submit">Confirmar e ver as fotos</button>
+        <button class="muted-link link-button" id="changeEmailBtn" type="button">Corrigir e-mail ou pedir outro código</button>
+      </form>
+
+      <form class="form" id="loginForm" hidden>
+        <label>E-mail
+          <input id="loginEmail" type="email" autocomplete="email" required>
+        </label>
+        <label>Senha
+          <input id="loginPassword" type="password" autocomplete="current-password" required>
+        </label>
+        <div class="login-captcha" id="loginCaptcha" hidden></div>
+        <button class="btn btn-primary" id="loginBtn" type="submit">Entrar e ver as fotos</button>
+        <a class="muted-link" id="forgotLink" href="/clientes/login/">Esqueci minha senha</a>
+      </form>
+
+      <div class="status" id="statusText" role="status" aria-live="polite"></div>
+    </section>
+
+    <section id="photos" hidden>
+      <div class="shared-toolbar">
+        <span id="hello"></span>
+        <button class="btn btn-primary" id="downloadAllBtn" type="button">Baixar todas</button>
+      </div>
+      <p class="shared-note shared-tip">Toque numa foto para abrir. No celular, você também pode tocar e segurar a foto aberta para salvar na galeria.</p>
+      <div class="shared-grid" id="grid"></div>
+    </section>
+
+    <aside class="shared-promo" id="promo" hidden>
+      <span class="eyebrow">Fotos por Marcel Conde</span>
+      <h2>Gostou do resultado?</h2>
+      <p>Fotografo eventos, retratos, ensaios, formaturas e casamentos em Recife, Olinda e região.</p>
+      <div class="shared-promo-actions">
+        <a class="btn btn-primary" id="quoteLink" href="https://wa.me/5581984094212" target="_blank" rel="noopener">Pedir orçamento no WhatsApp</a>
+        <a class="btn btn-back" href="https://www.instagram.com/mconde.foto/" target="_blank" rel="noopener">Instagram @mconde.foto</a>
+        <a class="btn btn-back" href="/">Ver o portfólio</a>
+      </div>
+    </aside>
+  </main>
+
+  <div class="viewer" id="viewer" hidden role="dialog" aria-modal="true" aria-label="Foto ampliada">
+    <div class="viewer-top">
+      <span id="viewerCounter"></span>
+      <button type="button" id="viewerClose" aria-label="Fechar">×</button>
+    </div>
+    <div class="viewer-track" id="viewerTrack"></div>
+    <div class="viewer-bottom">
+      <button type="button" class="viewer-arrow" id="viewerPrev" aria-label="Foto anterior">‹</button>
+      <a class="btn btn-primary" id="viewerDownload" href="#" download>Baixar esta foto</a>
+      <button type="button" class="viewer-arrow" id="viewerNext" aria-label="Próxima foto">›</button>
+    </div>
+  </div>
+
+  <div class="shared-toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/theme.js?v=20260915-03"></script>
+  <script src="/login-guard.js?v=20261128-01"></script>
+  <script src="/clientes/fotos/fotos.js?v=20261128-01"></script>
+</body>
+</html>

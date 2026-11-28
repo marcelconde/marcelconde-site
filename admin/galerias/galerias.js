@@ -107,6 +107,18 @@ const finalMatchList = $("#finalMatchList");
 const completeDeliveryBtn = $("#completeDeliveryBtn");
 const photoGrid = $("#photoGrid");
 const eventList = $("#eventList");
+const galleryAccess = $("#galleryAccess");
+const galleryClientField = $("#galleryClientField");
+const galleryStatusField = $("#galleryStatusField");
+const sharePanel = $("#sharePanel");
+const shareUrlInput = $("#shareUrlInput");
+const copyShareBtn = $("#copyShareBtn");
+const whatsappShareBtn = $("#whatsappShareBtn");
+const resetShareBtn = $("#resetShareBtn");
+const visitorsNav = $("#visitorsNav");
+const visitorList = $("#visitorList");
+const visitorsSummary = $("#visitorsSummary");
+const copyVisitorsBtn = $("#copyVisitorsBtn");
 const toastEl = $("#toast");
 const detailNavButtons = document.querySelectorAll("[data-detail-section]");
 const detailSections = document.querySelectorAll(".detail-section");
@@ -384,6 +396,7 @@ function eventTitle(event = {}) {
     admin_publicou_galeria: "Galeria publicada",
     admin_entregou_galeria: "Entrega final publicada",
     admin_concluiu_entrega: "Entrega concluída: originais da seleção apagados",
+    visitante_abriu_galeria: "Pessoa entrou pelo link",
   };
   return labels[event.action] || String(event.action || "Atividade").replace(/_/g, " ");
 }
@@ -487,6 +500,7 @@ function clearGalleryMediaState() {
   state.selection = [];
   state.events = [];
   state.payment = null;
+  state.visitors = [];
   state.selectedForDeletion.clear();
 }
 
@@ -552,7 +566,80 @@ async function getJson(path, options = {}) {
   return data;
 }
 
+function sharedUrl(gallery = state.selectedGallery) {
+  return gallery?.shareToken ? `${location.origin}/clientes/fotos/?g=${encodeURIComponent(gallery.shareToken)}` : "";
+}
+
+// "Qualquer pessoa com o link": sem cliente, seleção, preços ou entrega; o que não se aplica some.
+function updateAccessUi() {
+  const linkMode = galleryAccess?.value === "link";
+  // Classe na página, porque renderPhotos volta a mostrar o filtro por conta própria.
+  document.querySelector(".gallery-detail-shell")?.classList.toggle("is-link-gallery", linkMode);
+  [galleryClientField, galleryStatusField, selectionLimitField].forEach((field) => {
+    if (field && linkMode) field.hidden = true;
+    else if (field && field !== selectionLimitField) field.hidden = false;
+  });
+  ["section-pricing", "section-watermark", "section-final", "section-selection"].forEach((sectionId) => {
+    const button = document.querySelector(`[data-detail-section="${sectionId}"]`);
+    if (button) button.hidden = linkMode;
+  });
+  const saved = state.selectedGallery?.accessMode === "link";
+  if (sharePanel) {
+    sharePanel.hidden = !saved;
+    shareLink.hidden = saved;
+    if (saved) {
+      const url = sharedUrl();
+      shareUrlInput.value = url;
+      whatsappShareBtn.href = `https://wa.me/?text=${encodeURIComponent(`As fotos de "${state.selectedGallery.title || "nosso encontro"}" estão aqui: ${url}`)}`;
+    }
+  }
+  if (visitorsNav) visitorsNav.hidden = !saved;
+  openGalleryBtn.textContent = linkMode ? "Ver a página" : "Ver como cliente";
+  exportCsvBtn.hidden = linkMode;
+  pruneUnselectedBtn.hidden = linkMode;
+  if (linkMode) {
+    reviewRequestBtn.classList.add("hidden");
+    publishGalleryBtn.textContent = saved ? "Compartilhar link" : "Salvar e gerar link";
+  }
+}
+
+function renderVisitors() {
+  if (!visitorList) return;
+  const visitors = state.visitors || [];
+  const downloads = visitors.reduce((sum, item) => sum + Number(item.downloads || 0), 0);
+  visitorsSummary.textContent = visitors.length
+    ? `${visitors.length} ${visitors.length === 1 ? "pessoa entrou" : "pessoas entraram"} · ${downloads} ${downloads === 1 ? "foto baixada" : "fotos baixadas"}`
+    : "Ninguém entrou ainda.";
+  copyVisitorsBtn.hidden = !visitors.length;
+  visitorList.innerHTML = visitors.map((item) => `
+    <div class="visitor-row">
+      <span><strong>${escapeHtml(item.name || item.email)}</strong><small>${escapeHtml(item.email)}</small></span>
+      <span><small>${escapeHtml(formatDate(item.lastAt))}</small><br><small>${Number(item.downloads || 0)} baixadas</small></span>
+    </div>`).join("");
+}
+
+async function shareGalleryLink() {
+  const url = sharedUrl();
+  if (!url) return;
+  if (navigator.share && window.matchMedia("(pointer: coarse)").matches) {
+    try {
+      await navigator.share({ title: state.selectedGallery.title || "Fotos", url });
+      return;
+    } catch (err) {
+      if (err.name === "AbortError") return;
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    showToast("Link copiado. Agora é só colar no grupo.");
+  } catch {
+    shareUrlInput.select();
+    showToast("Selecione e copie o link.");
+  }
+}
+
 function galleryUrl(gallery = state.selectedGallery) {
+  if (gallery?.accessMode === "link") return sharedUrl(gallery) || "#";
   if (!gallery?.slug) return "#";
   return `${location.origin}/clientes/galeria/?slug=${encodeURIComponent(gallery.slug)}`;
 }
@@ -581,6 +668,7 @@ function updateGalleryStatusUi() {
   publishGalleryBtn.textContent = galleryStatus.value === "final"
     ? "Enviar entrega final"
     : "Publicar e enviar";
+  updateAccessUi();
 }
 
 function renderGalleries() {
@@ -651,7 +739,12 @@ function renderSelectedGallery() {
 
   const client = state.clients.find((item) => item.id === gallery.clientId);
   galleryTitle.textContent = gallery.title || "Galeria privada";
-  galleryMeta.textContent = `${client?.name || "Sem cliente"} · ${state.images.length} fotos · ${state.selection.length} selecionadas · ${gallery.selectionLimit || 0} inclusas`;
+  const linkGallery = gallery.accessMode === "link";
+  const people = (state.visitors || []).length;
+  galleryMeta.textContent = linkGallery
+    ? `Aberta por link · ${state.images.length} fotos · ${people} ${people === 1 ? "pessoa acessou" : "pessoas acessaram"}`
+    : `${client?.name || "Sem cliente"} · ${state.images.length} fotos · ${state.selection.length} selecionadas · ${gallery.selectionLimit || 0} inclusas`;
+  galleryAccess.value = linkGallery ? "link" : "client";
   gallerySlugLabel.textContent = `clientes/${gallery.slug}`;
 
   galleryClient.value = gallery.clientId || "";
@@ -699,6 +792,8 @@ function renderSelectedGallery() {
   renderPhotos();
   renderEvents();
   renderFinalDelivery();
+  renderVisitors();
+  updateAccessUi();
 }
 
 function renderFinalDelivery() {
@@ -884,6 +979,7 @@ async function selectGallery(id) {
     state.selection = data.selection || [];
     state.events = data.events || [];
     state.payment = data.payment || null;
+    state.visitors = data.visitors || [];
     state.selectedForDeletion.clear();
   } finally {
     state.loadingGallery = false;
@@ -924,6 +1020,10 @@ async function saveGallery(payload) {
   const savedDraftKey = draftKey();
   let savedDraft = null;
   try { savedDraft = sessionStorage.getItem(savedDraftKey); } catch {}
+  const opening = payload.accessMode === "link" && payload.id && state.selectedGallery?.accessMode !== "link";
+  if (opening && !window.confirm("Qualquer pessoa com o link poderá criar uma conta e baixar todas as fotos desta galeria, sem marca d'água. A galeria deixa de ficar ligada a um cliente. Continuar?")) {
+    throw new Error("Nada foi salvo.");
+  }
   const data = await getJson("/private/galleries", {
     method: "POST",
     body: JSON.stringify(payload),
@@ -949,6 +1049,7 @@ async function saveGallery(payload) {
 function currentGalleryPayload() {
   return {
     id: state.selectedGallery?.id,
+    accessMode: galleryAccess.value,
     clientId: galleryClient.value,
     status: galleryStatus.value,
     title: galleryName.value.trim(),
@@ -1101,6 +1202,43 @@ watermarkSize.addEventListener("input", () => {
 
 galleryName.addEventListener("input", () => {
   if (!state.selectedGallery?.id || !gallerySlug.value.trim()) gallerySlug.value = slugify(galleryName.value);
+});
+
+galleryAccess.addEventListener("change", () => {
+  updateGalleryStatusUi();
+  if (galleryAccess.value === "link") activateDetailSection("section-info");
+});
+
+copyShareBtn.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(sharedUrl());
+    showToast("Link copiado.");
+  } catch {
+    shareUrlInput.select();
+    showToast("Selecione e copie o link.");
+  }
+});
+
+resetShareBtn.addEventListener("click", async () => {
+  if (!state.selectedGallery || !window.confirm("O link atual deixa de funcionar e um novo é criado. Continuar?")) return;
+  resetShareBtn.disabled = true;
+  try {
+    await saveGallery({ id: state.selectedGallery.id, accessMode: "link", resetShareToken: true });
+    showToast("Novo link criado.");
+  } catch (err) {
+    showToast(err.message || "Não foi possível gerar outro link.");
+  } finally {
+    resetShareBtn.disabled = false;
+  }
+});
+
+copyVisitorsBtn.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText((state.visitors || []).map((item) => item.email).join(", "));
+    showToast("E-mails copiados.");
+  } catch {
+    showToast("Não foi possível copiar.");
+  }
 });
 
 galleryStatus.addEventListener("change", () => {
@@ -1533,6 +1671,22 @@ reviewRequestBtn.addEventListener("click", async () => {
 
 publishGalleryBtn.addEventListener("click", async () => {
   if (!state.selectedGallery) return;
+  if (galleryAccess.value === "link") {
+    // Já salva e sem rascunho: compartilha direto, ainda dentro do toque.
+    if (state.selectedGallery.accessMode === "link" && !Object.keys(readDraft()).length) return shareGalleryLink();
+    publishGalleryBtn.disabled = true;
+    try {
+      await saveGallery(currentGalleryPayload());
+      showToast("Galeria salva. Use o link no topo de Fotos.");
+      activateDetailSection("section-photos");
+    } catch (err) {
+      showToast(err.message || "Erro ao salvar galeria.");
+    } finally {
+      publishGalleryBtn.disabled = false;
+      updateGalleryStatusUi();
+    }
+    return;
+  }
   let client = state.clients.find((item) => item.id === galleryClient.value);
   if (!client?.email) {
     showToast("Vincule um cliente com e-mail antes de publicar.");

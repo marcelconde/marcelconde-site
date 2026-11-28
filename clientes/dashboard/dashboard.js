@@ -105,13 +105,20 @@ function renderGalleries(galleries = []) {
     return;
   }
 
+  // Galerias abertas por link levam à página própria, com o token do link.
+  const galleryHref = (gallery) => {
+    if (gallery.accessMode !== "link") return `/clientes/galeria/?slug=${encodeURIComponent(gallery.slug)}`;
+    const token = new URL(gallery.url, location.origin).searchParams.get("g") || "";
+    return `/clientes/fotos/?g=${encodeURIComponent(token)}`;
+  };
+
   galleryList.innerHTML = galleries.map((gallery) => `
-    <a class="gallery-card" href="/clientes/galeria/?slug=${encodeURIComponent(gallery.slug)}">
+    <a class="gallery-card" href="${escapeHtml(galleryHref(gallery))}">
       <span class="gallery-card-bg" style="background-image:url('${escapeHtml(cloudUrl(gallery.coverUrl || "", "w_900,q_auto,f_auto"))}')"></span>
       <span class="gallery-card-body">
-        <small>${escapeHtml(statusText(gallery.status))} · ${Number(gallery.totalImages || 0)} fotos</small>
+        <small>${escapeHtml(gallery.accessMode === "link" ? "Galeria aberta" : statusText(gallery.status))} · ${Number(gallery.totalImages || 0)} fotos</small>
         <h2>${escapeHtml(gallery.title || "Galeria")}</h2>
-        <small>${Number(gallery.totalSelected || 0)} selecionadas</small>
+        <small>${gallery.accessMode === "link" ? "Liberada para baixar" : `${Number(gallery.totalSelected || 0)} selecionadas`}</small>
         <span class="btn btn-primary">Abrir galeria</span>
       </span>
     </a>

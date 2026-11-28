@@ -3,6 +3,7 @@
 Remova o item quando resolvido. Registre aqui o que Marcel pedir para lembrar ou deixar para depois.
 
 - **Validar a verificação de novo acesso (Worker publicado em 2026-11-19):** o primeiro login de cada dispositivo vai pedir autorização por e-mail (inclusive os de Marcel); conferir que o e-mail chega, que o link autoriza e que o aviso "Novo acesso ao painel" chega. Ideia ainda não feita: lista de dispositivos autorizados com opção de remover (em Usuários).
+- **Galeria do workshop de café (2026-11-28):** Marcel criar a galeria "Aberta", subir as fotos e testar o link com um e-mail que não tenha conta (código chega, entra, baixa uma foto e "Baixar todas") antes de mandar no grupo.
 - **Painel e app (2026-11-20):** falta Marcel usar a Visão geral com o dia a dia e instalar os apps no celular (Android e iPhone). Ideias não feitas: opção "Manter conectado neste aparelho" no login do admin (hoje o app pede senha a cada abertura); registrar recebimentos feitos por fora do site para o painel mostrar o faturamento completo; convite para instalar o app também no e-mail de acesso do cliente.
 - **Orçamento da Sídia (ORC-2026-_HU78G, R$ 600):** republicado em 2026-11-19 (versão 2, "Flávia", sem e-mail de anúncio) e lembrete enviado às 17h33. Acompanhar o aviso de visualização e o aceite.
 - **Ordem dos álbuns:** Worker publicado em 2026-11-16 (rota responde); falta Marcel salvar a ordem e tirar "Animais" do primeiro card.

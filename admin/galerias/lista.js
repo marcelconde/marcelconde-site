@@ -19,6 +19,7 @@ const galleryList = $("#galleryList");
 const refreshBtn = $("#refreshBtn");
 const quickTitle = $("#quickTitle");
 const quickCreateBtn = $("#quickCreateBtn");
+const quickShared = $("#quickShared");
 const gallerySearch = $("#gallerySearch");
 const toastEl = $("#toast");
 
@@ -88,6 +89,7 @@ function galleryDetailUrl(gallery) {
 }
 
 function galleryClientName(gallery) {
+  if (gallery.accessMode === "link") return "Aberta a quem tiver o link";
   const client = state.clients.find((item) => item.id === gallery.clientId);
   return client?.name || client?.email || "Sem cliente vinculado";
 }
@@ -139,11 +141,11 @@ function renderGalleries() {
     const selectedCount = countValue(gallery, ["selectedCount", "selectionCount", "selectedPhotosCount"]);
     return `
       <a class="gallery-library-card" href="${galleryDetailUrl(gallery)}">
-        <span class="gallery-status">${escapeHtml(statusLabel(gallery.status))}</span>
+        <span class="gallery-status">${escapeHtml(gallery.accessMode === "link" ? "Link aberto" : statusLabel(gallery.status))}</span>
         <strong>${escapeHtml(gallery.title || "Galeria")}</strong>
         <small>${escapeHtml(galleryClientName(gallery))}</small>
         <span class="gallery-id" title="ID da galeria">ID: ${escapeHtml(gallery.id || "—")}</span>
-        <em>/clientes/galeria/?slug=${escapeHtml(gallery.slug || "")}</em>
+        <em>${gallery.accessMode === "link" ? "/clientes/fotos/" : `/clientes/galeria/?slug=${escapeHtml(gallery.slug || "")}`}</em>
         <div class="gallery-card-metrics">
           <span>${photoCount || "—"} fotos</span>
           <span>${selectedCount || "—"} selecionadas</span>
@@ -175,6 +177,7 @@ async function createGallery() {
   const title = quickTitle.value.trim();
   if (!title) return showToast("Digite um título para a galeria.");
 
+  const shared = quickShared?.checked === true;
   quickCreateBtn.disabled = true;
   quickCreateBtn.textContent = "Criando...";
 
@@ -182,11 +185,14 @@ async function createGallery() {
     const data = await getJson("/private/galleries", {
       method: "POST",
       body: JSON.stringify({
-        clientId: state.quickClientId || undefined,
+        clientId: shared ? undefined : state.quickClientId || undefined,
+        accessMode: shared ? "link" : "client",
         title,
         slug: slugify(title),
         status: "selection",
-        message: `Olá,\n\nFoi um prazer registrar este momento especial.\n\nSelecione suas fotos favoritas usando o coração exibido sobre cada imagem.`,
+        message: shared
+          ? "Foi um prazer estar com vocês! Estas fotos são um presente: baixem e usem à vontade. Se publicarem, marquem @mconde.foto."
+          : `Olá,\n\nFoi um prazer registrar este momento especial.\n\nSelecione suas fotos favoritas usando o coração exibido sobre cada imagem.`,
         selectionLimit: 0,
         extraPhotoPriceCents: 0,
         allPhotosDiscountPercent: 0,
