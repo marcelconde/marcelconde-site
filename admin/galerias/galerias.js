@@ -1220,7 +1220,7 @@ copyShareBtn.addEventListener("click", async () => {
 });
 
 resetShareBtn.addEventListener("click", async () => {
-  if (!state.selectedGallery || !window.confirm("O link atual deixa de funcionar e um novo é criado. Continuar?")) return;
+  if (!state.selectedGallery || !window.confirm("O link atual deixa de funcionar e um novo é criado. Quem já tinha entrado também perde o acesso, até abrir o link novo. Continuar?")) return;
   resetShareBtn.disabled = true;
   try {
     await saveGallery({ id: state.selectedGallery.id, accessMode: "link", resetShareToken: true });

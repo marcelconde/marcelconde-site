@@ -2756,6 +2756,8 @@ async function recordShareVisitor(env, request, gallery, user, { downloads = 0 }
     firstAt: current?.firstAt || now,
     lastAt: now,
     downloads: Number(current?.downloads || 0) + downloads,
+    // Link usado no último acesso: gerar outro link tira a galeria do painel de quem não o abriu.
+    token: gallery.shareToken,
   });
   if (!current) await appendPrivateGalleryEvent(env, request, gallery.id, "visitante_abriu_galeria", {}, user);
 }
@@ -2781,10 +2783,13 @@ async function deleteShareRecords(env, gallery) {
 async function listVisitedSharedGalleries(env, email) {
   if (!env.GALLERY_DB) return [];
   const { results = [] } = await env.GALLERY_DB.prepare(
-    "SELECT key FROM gallery_records WHERE key >= 'share_visitor:' AND key < 'share_visitor;' AND json_extract(value, '$.email') = ?"
+    "SELECT key, value FROM gallery_records WHERE key >= 'share_visitor:' AND key < 'share_visitor;' AND json_extract(value, '$.email') = ?"
   ).bind(normalizeEmail(email)).all();
-  const galleries = await Promise.all(results.map((row) => readKvJson(env, privateGalleryKey(row.key.split(":")[1]), null)));
-  return galleries.filter((gallery) => gallery?.accessMode === "link" && gallery.shareToken);
+  const galleries = await Promise.all(results.map(async (row) => {
+    const gallery = await readKvJson(env, privateGalleryKey(row.key.split(":")[1]), null);
+    return gallery?.accessMode === "link" && gallery.shareToken && JSON.parse(row.value).token === gallery.shareToken ? gallery : null;
+  }));
+  return galleries.filter(Boolean);
 }
 
 async function bumpSignupCounter(env, key) {

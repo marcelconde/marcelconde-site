@@ -20,7 +20,7 @@ Para fotos de cortesia, como o "qualquer pessoa com o link" do Google Drive. No 
 - Quem abre o link vê capa, título, mensagem e a quantidade; as fotos exigem uma conta.
 - Cadastro: nome, e-mail e senha, confirmados por um código de 6 dígitos enviado ao e-mail (30 minutos, 5 tentativas). Sem essa confirmação alguém poderia criar conta com o e-mail de um cliente e ver seus orçamentos. Quem já tem conta recebe um aviso para entrar; a resposta do site é a mesma nos dois casos.
 - Limites de e-mails de cadastro: 1 por minuto e 5 por hora por endereço, 30 por hora por rede e 60 por dia no total (o Resend gratuito envia 100 por dia), além do Turnstile.
-- O admin vê em "Acessos" quem entrou e quantas fotos baixou. "Gerar novo link" ou voltar para "um cliente específico" desativa o link antigo.
+- O admin vê em "Acessos" quem entrou e quantas fotos baixou. "Gerar novo link" ou voltar para "um cliente específico" desativa o link antigo e tira a galeria do painel de quem já tinha entrado (volta só se a pessoa abrir o link novo); o histórico em "Acessos" é mantido.
 - A conta criada é uma conta normal da Área do Cliente: a galeria aparece no painel dela, e "Esqueci minha senha" funciona mesmo sem cadastro de cliente.
 - "Baixar todas" usa o ZIP do Cloudinary; se o pacote passar do limite do plano, a página orienta a baixar uma a uma.
 

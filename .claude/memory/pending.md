@@ -32,3 +32,4 @@ Remova o item quando resolvido. Registre aqui o que Marcel pedir para lembrar ou
 - **Ideia não iniciada:** API Pix Bradesco (apenas inscrita no portal).
 - **Sugestões do benchmark ainda abertas:** o admin lista as fotos da galeria por envio (mais novas primeiro), enquanto o cliente vê por nome de arquivo; apagar galeria deixa `private_gallery_payment`/`asaas_payment` (inofensivo desde que o webhook aceita eventos órfãos).
 - **Limpeza menor:** `README.md` quase vazio.
+- **Gestão de visitantes no admin (proposta de 2026-11-28, Marcel deixou para depois):** área com todas as contas criadas por link (galeria de origem, primeiro e último acesso, downloads), bloquear/desbloquear, excluir conta, transformar em cliente e caixa "Aceito receber novidades" no cadastro. Hoje o bloqueio só é possível cadastrando o mesmo e-mail em Clientes. Enquanto não houver a caixa, os e-mails coletados são só para acesso (não usar em divulgação).

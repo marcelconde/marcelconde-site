@@ -1241,6 +1241,14 @@ test('a link gallery needs a verified account; nobody can register on someone el
   const renewed = await call('/private/galleries', { id: 'g', resetShareToken: true });
   assert.notEqual(renewed.data.gallery.shareToken, t);
   assert.equal((await call('/shared-gallery?t=' + t, undefined, 'nobody')).status, 404);
+  // Who had entered loses it from the dashboard until opening the new link; the access history stays.
+  const again = { email: detail.data.visitors[0].email, password: 'novasenha1' };
+  const after = (await call('/client-auth/login', again)).data.token;
+  assert.equal((await call('/client-galleries', undefined, after)).data.galleries.length, 0);
+  assert.equal((await call('/private/gallery?id=g')).data.visitors.length, 1);
+  assert.equal((await call('/shared-gallery/photos?t=' + renewed.data.gallery.shareToken, undefined, after)).status, 200);
+  assert.deepEqual((await call('/client-galleries', undefined, after)).data.galleries.map((item) => item.url),
+    ['https://marcelconde.com.br/clientes/fotos/?g=' + renewed.data.gallery.shareToken]);
   const closed = await call('/private/galleries', { id: 'g', accessMode: 'client', clientId: 'c' });
   assert.equal(closed.data.gallery.shareToken, undefined);
   assert.equal((await call('/shared-gallery?t=' + renewed.data.gallery.shareToken, undefined, 'nobody')).status, 404);
