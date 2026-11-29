@@ -59,3 +59,5 @@ Verificado em 2026-11-20: Worker `cloudinary` publicado a partir da `main` (vers
 - O navegador interno do Claude no Windows fica logado na conta Asaas nova; a aba "Chaves de API" é bloqueada para o Claude.
 
 Referências: `architecture.md`, `decisions.md`, `bugs.md`, `docs/`.
+
+- Página da galeria no admin ao vivo (2026-11-28): com a aba à vista, relê `/private/gallery` a cada 10 s (acessos, histórico, seleção, pagamento, fotos), avisa quando alguém entra pelo link e não sobrescreve rascunho não salvo. Só a página de detalhe; lista e Visão geral não são ao vivo.

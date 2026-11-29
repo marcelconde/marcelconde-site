@@ -1643,3 +1643,5 @@ body {
 :root .app .visitor-row small { color: var(--muted); font-size: 0.8rem; overflow-wrap: anywhere; }
 :root .app .visitor-row > span:last-child { flex-shrink: 0; text-align: right; }
 
+
+:root .app .detail-topbar .live-status { margin: 2px 0 0; color: var(--success); font-size: 0.76rem; font-variant-numeric: tabular-nums; }

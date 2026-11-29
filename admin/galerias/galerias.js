@@ -698,6 +698,14 @@ function renderGalleries() {
   });
 }
 
+function renderGalleryMeta(gallery) {
+  const people = (state.visitors || []).length;
+  const client = state.clients.find((item) => item.id === gallery.clientId);
+  galleryMeta.textContent = gallery.accessMode === "link"
+    ? `Aberta por link · ${state.images.length} fotos · ${people} ${people === 1 ? "pessoa acessou" : "pessoas acessaram"}`
+    : `${client?.name || "Sem cliente"} · ${state.images.length} fotos · ${state.selection.length} selecionadas · ${gallery.selectionLimit || 0} inclusas`;
+}
+
 function renderSelectedGallery() {
   const draft = readDraft();
   const gallery = state.selectedGallery ? { ...state.selectedGallery, ...draft } : null;
@@ -737,14 +745,9 @@ function renderSelectedGallery() {
     return;
   }
 
-  const client = state.clients.find((item) => item.id === gallery.clientId);
   galleryTitle.textContent = gallery.title || "Galeria privada";
-  const linkGallery = gallery.accessMode === "link";
-  const people = (state.visitors || []).length;
-  galleryMeta.textContent = linkGallery
-    ? `Aberta por link · ${state.images.length} fotos · ${people} ${people === 1 ? "pessoa acessou" : "pessoas acessaram"}`
-    : `${client?.name || "Sem cliente"} · ${state.images.length} fotos · ${state.selection.length} selecionadas · ${gallery.selectionLimit || 0} inclusas`;
-  galleryAccess.value = linkGallery ? "link" : "client";
+  renderGalleryMeta(gallery);
+  galleryAccess.value = gallery.accessMode === "link" ? "link" : "client";
   gallerySlugLabel.textContent = `clientes/${gallery.slug}`;
 
   galleryClient.value = gallery.clientId || "";
@@ -1796,6 +1799,84 @@ cancelGalleryPaymentBtn?.addEventListener("click", async () => {
 detailNavButtons.forEach((button) => {
   button.addEventListener("click", () => activateDetailSection(button.dataset.detailSection));
 });
+
+// ─── Atualização ao vivo ─────────────────────────────────────
+// Com a aba à vista, busca a galeria a cada 10 s e redesenha só o que mudou.
+// Os campos do formulário só são redesenhados se não houver rascunho.
+const LIVE_INTERVAL_MS = 10000;
+const liveStatus = $("#liveStatus");
+let liveBusy = false;
+
+function liveSnapshot({ gallery, images, selection, events, payment, visitors }) {
+  return JSON.stringify([
+    gallery?.status, gallery?.updatedAt, gallery?.accessMode, gallery?.shareToken,
+    images.map((image) => image.public_id), selection, events.length, events[0]?.id,
+    payment?.id, payment?.status, visitors.map((item) => [item.email, item.lastAt, item.downloads]),
+  ]);
+}
+
+function showLiveStatus(message) {
+  if (!liveStatus) return;
+  liveStatus.textContent = message;
+  liveStatus.hidden = false;
+}
+
+async function refreshLive() {
+  const gallery = state.selectedGallery;
+  const images = state.images;
+  if (liveBusy || !detailGalleryId || !gallery || state.loadingGallery || state.uploading || document.visibilityState !== "visible") return;
+  liveBusy = true;
+  try {
+    const data = await getJson(`/private/gallery?id=${encodeURIComponent(gallery.id)}`);
+    // Se a tela mudou enquanto a resposta vinha (salvar, enviar, excluir), descarta.
+    if (state.selectedGallery !== gallery || state.images !== images || state.uploading || state.loadingGallery) return;
+    showLiveStatus(`● Ao vivo · atualizado às ${new Date().toLocaleTimeString("pt-BR")}`);
+    const current = { gallery, images, selection: state.selection, events: state.events, payment: state.payment, visitors: state.visitors || [] };
+    const next = {
+      gallery: data.gallery, images: data.images || [], selection: data.selection || [],
+      events: data.events || [], payment: data.payment || null, visitors: data.visitors || [],
+    };
+    if (liveSnapshot(next) === liveSnapshot(current)) return;
+
+    const known = new Set(current.visitors.map((item) => item.email));
+    const arrived = next.visitors.filter((item) => !known.has(item.email));
+    const galleryChanged = next.gallery.status !== gallery.status || next.gallery.updatedAt !== gallery.updatedAt;
+    const photosChanged = JSON.stringify([next.images.map((image) => image.public_id), next.selection])
+      !== JSON.stringify([images.map((image) => image.public_id), current.selection]);
+
+    state.selectedGallery = next.gallery;
+    state.images = next.images;
+    state.selection = next.selection;
+    state.events = next.events;
+    state.payment = next.payment;
+    state.visitors = next.visitors;
+
+    if (galleryChanged && !Object.keys(readDraft()).length) renderSelectedGallery();
+    else {
+      renderStats();
+      renderGalleryMeta(state.selectedGallery);
+      renderEvents();
+      renderSelectionLog();
+      renderGalleryPayment();
+      renderVisitors();
+      renderFinalDelivery();
+      exportCsvBtn.classList.toggle("disabled", !canExportSelection(state.selectedGallery));
+      if (photosChanged) renderPhotos();
+    }
+    if (arrived.length) {
+      showToast(arrived.length === 1
+        ? `${arrived[0].name || arrived[0].email} entrou na galeria.`
+        : `${arrived.length} pessoas entraram na galeria.`);
+    }
+  } catch {
+    showLiveStatus("Sem atualização no momento. Tentando de novo…");
+  } finally {
+    liveBusy = false;
+  }
+}
+
+setInterval(refreshLive, LIVE_INTERVAL_MS);
+document.addEventListener("visibilitychange", refreshLive);
 
 loadData().catch((err) => {
   showToast(err.message || "Erro ao carregar galerias.");
